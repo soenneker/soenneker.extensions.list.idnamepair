@@ -176,7 +176,7 @@ public static class ListIdNamePairExtension
         // Heuristic: avoid allocating a HashSet for small inputs.
         const int hashSetThreshold = 16;
 
-        if (existingCount + addCount <= hashSetThreshold)
+        if (addCount == 1 || existingCount + addCount <= hashSetThreshold)
         {
             for (int i = 0; i < addCount; i++)
             {
