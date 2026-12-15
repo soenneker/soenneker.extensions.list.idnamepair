@@ -76,7 +76,7 @@ public static class ListIdNamePairExtension
     /// <param name="value">The source list. If null or empty, returns an empty list.</param>
     /// <returns>A new list containing Document Ids in the same order as the source.</returns>
     /// <remarks>
-    /// This method assumes each Id can be split into a Document Id using <c>ToSplitId</c>.
+    /// This method assumes each Id can be split into a Document Id using <see cref="ToSplitId"/>.
     /// </remarks>
     [Pure]
     public static List<string> ToListOfDocumentIds<T>(this IList<T>? value) where T : Dtos.IdNamePair.IdNamePair
