@@ -76,7 +76,7 @@ public static class ListIdNamePairExtension
     /// <param name="value">The source list. If null or empty, returns an empty list.</param>
     /// <returns>A new list containing Document Ids in the same order as the source.</returns>
     /// <remarks>
-    /// This method assumes each Id can be split into a Document Id using <see cref="ToSplitId"/>.
+    /// This method assumes each Id can be split into a Document Id using <c>ToSplitIdRanges</c>.
     /// </remarks>
     [Pure]
     public static List<string> ToListOfDocumentIds<T>(this IList<T>? value) where T : Dtos.IdNamePair.IdNamePair
@@ -168,7 +168,7 @@ public static class ListIdNamePairExtension
             throw new ArgumentNullException(nameof(toAddRange));
 
         int addCount = toAddRange.Count;
-        if (addCount == 0)
+        if (addCount == 0 || ReferenceEquals(value, toAddRange))
             return;
 
         int existingCount = value.Count;
@@ -176,7 +176,7 @@ public static class ListIdNamePairExtension
         // Heuristic: avoid allocating a HashSet for small inputs.
         const int hashSetThreshold = 16;
 
-        if (addCount == 1 || existingCount + addCount <= hashSetThreshold)
+        if (addCount <= 2 || existingCount + addCount <= hashSetThreshold)
         {
             for (int i = 0; i < addCount; i++)
             {
