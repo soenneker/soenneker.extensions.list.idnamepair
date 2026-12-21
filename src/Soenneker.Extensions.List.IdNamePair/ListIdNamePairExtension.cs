@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Soenneker.Extensions.String;
 
 namespace Soenneker.Extensions.List.IdNamePair;
@@ -12,8 +13,6 @@ namespace Soenneker.Extensions.List.IdNamePair;
 /// </summary>
 public static class ListIdNamePairExtension
 {
-    private const StringComparison _ord = StringComparison.Ordinal;
-
     /// <summary>
     /// Checks whether the list contains an object with the specified Id.
     /// </summary>
@@ -36,9 +35,36 @@ public static class ListIdNamePairExtension
         if (id.IsNullOrEmpty())
             return false;
 
+        return HasId(value, id, count);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ReadOnlySpan<T> GetItems<T>(IList<T> value)
+    {
+        if (value is T[] array)
+            return array;
+        if (value.GetType() == typeof(List<T>))
+            return CollectionsMarshal.AsSpan((List<T>)value);
+        return default;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool HasId<T>(IList<T> value, string id, int count) where T : Dtos.IdNamePair.IdNamePair
+    {
+        ReadOnlySpan<T> items = GetItems(value);
+        if (!items.IsEmpty)
+        {
+            foreach (T item in items)
+            {
+                if (item.Id == id)
+                    return true;
+            }
+            return false;
+        }
+
         for (int i = 0; i < count; i++)
         {
-            if (string.Equals(value[i].Id, id, _ord))
+            if (value[i].Id == id)
                 return true;
         }
 
@@ -63,8 +89,17 @@ public static class ListIdNamePairExtension
 
         var ids = new List<string>(count);
 
-        for (int i = 0; i < count; i++)
-            ids.Add(value[i].Id);
+        ReadOnlySpan<T> items = GetItems(value);
+        if (!items.IsEmpty)
+        {
+            foreach (T item in items)
+                ids.Add(item.Id);
+        }
+        else
+        {
+            for (int i = 0; i < count; i++)
+                ids.Add(value[i].Id);
+        }
 
         return ids;
     }
@@ -90,9 +125,10 @@ public static class ListIdNamePairExtension
 
         var documentIds = new List<string>(count);
 
+        ReadOnlySpan<T> items = GetItems(value);
         for (int i = 0; i < count; i++)
         {
-            string id = value[i].Id;
+            string id = (items.IsEmpty ? value[i] : items[i]).Id;
             documentIds.Add(id[id.ToSplitIdRanges().Document]);
         }
 
@@ -137,15 +173,8 @@ public static class ListIdNamePairExtension
         if (toAdd is null)
             throw new ArgumentNullException(nameof(toAdd));
 
-        string newId = toAdd.Id;
-
-        for (int i = 0, count = value.Count; i < count; i++)
-        {
-            if (string.Equals(value[i].Id, newId, _ord))
-                return;
-        }
-
-        value.Add(toAdd);
+        if (!HasId(value, toAdd.Id, value.Count))
+            value.Add(toAdd);
     }
 
     /// <summary>
@@ -173,42 +202,38 @@ public static class ListIdNamePairExtension
 
         int existingCount = value.Count;
 
-        // Heuristic: avoid allocating a HashSet for small inputs.
-        const int hashSetThreshold = 16;
-
-        if (addCount <= 2 || existingCount + addCount <= hashSetThreshold)
+        // Short additions cost less as scans than constructing a set of the entire destination.
+        if (addCount <= 2 || existingCount + addCount <= 16 || (addCount <= 4 && value.GetType() == typeof(List<T>)))
         {
             for (int i = 0; i < addCount; i++)
             {
                 T item = toAddRange[i];
-                string id = item.Id;
-
-                bool exists = false;
-
-                for (int j = 0, count = value.Count; j < count; j++)
-                {
-                    if (string.Equals(value[j].Id, id, _ord))
-                    {
-                        exists = true;
-                        break;
-                    }
-                }
-
-                if (!exists)
+                if (!HasId(value, item.Id, value.Count))
                     value.Add(item);
             }
-
             return;
         }
 
-        var existingIds = new HashSet<string>(existingCount + addCount, StringComparer.Ordinal);
+        ReadOnlySpan<T> existing = GetItems(value);
+        ReadOnlySpan<T> incoming = value.GetType() == typeof(List<T>) ? GetItems(toAddRange) : default;
 
+        // A refresh with the same IDs in the same order needs no membership index.
+        if (!existing.IsEmpty && existing.Length == incoming.Length)
+        {
+            int matched = 0;
+            while (matched < existing.Length && existing[matched].Id == incoming[matched].Id)
+                matched++;
+            if (matched == existing.Length)
+                return;
+        }
+
+        var existingIds = new HashSet<string>(existingCount + addCount, StringComparer.Ordinal);
         for (int i = 0; i < existingCount; i++)
-            existingIds.Add(value[i].Id);
+            existingIds.Add((existing.IsEmpty ? value[i] : existing[i]).Id);
 
         for (int i = 0; i < addCount; i++)
         {
-            T newItem = toAddRange[i];
+            T newItem = incoming.IsEmpty ? toAddRange[i] : incoming[i];
             if (existingIds.Add(newItem.Id))
                 value.Add(newItem);
         }
