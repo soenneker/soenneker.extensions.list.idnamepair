@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Soenneker.Extensions.String;
 
 namespace Soenneker.Extensions.List.IdNamePair;
@@ -201,10 +202,18 @@ public static class ListIdNamePairExtension
             return;
 
         int existingCount = value.Count;
+        bool isList = value.GetType() == typeof(List<T>);
+        ReadOnlySpan<T> incoming = isList ? GetItems(toAddRange) : default;
 
         // Short additions cost less as scans than constructing a set of the entire destination.
-        if (addCount <= 2 || existingCount + addCount <= 16 || (addCount <= 4 && value.GetType() == typeof(List<T>)))
+        if (addCount <= 2 || existingCount + addCount <= 16 || (addCount <= 4 && isList))
         {
+            if (!incoming.IsEmpty)
+            {
+                AddShortRange((List<T>)value, incoming);
+                return;
+            }
+
             for (int i = 0; i < addCount; i++)
             {
                 T item = toAddRange[i];
@@ -215,27 +224,79 @@ public static class ListIdNamePairExtension
         }
 
         ReadOnlySpan<T> existing = GetItems(value);
-        ReadOnlySpan<T> incoming = value.GetType() == typeof(List<T>) ? GetItems(toAddRange) : default;
 
-        // A refresh with the same IDs in the same order needs no membership index.
-        if (!existing.IsEmpty && existing.Length == incoming.Length)
+        // A refresh can repeat the destination and append just a few new IDs.
+        int matched = 0;
+        if (!existing.IsEmpty && existing.Length <= incoming.Length)
         {
-            int matched = 0;
-            while (matched < existing.Length && existing[matched].Id == incoming[matched].Id)
-                matched++;
-            if (matched == existing.Length)
+            matched = MatchingPrefix(existing, incoming[..existing.Length]);
+            if (matched == incoming.Length)
                 return;
+
+            if (matched == existing.Length && incoming.Length - matched <= 4)
+            {
+                AddShortRange((List<T>)value, incoming[matched..]);
+                return;
+            }
         }
 
-        var existingIds = new HashSet<string>(existingCount + addCount, StringComparer.Ordinal);
-        for (int i = 0; i < existingCount; i++)
-            existingIds.Add((existing.IsEmpty ? value[i] : existing[i]).Id);
-
-        for (int i = 0; i < addCount; i++)
+        HashSet<string> existingIds = RentIds(existingCount + (addCount - matched), out int slot);
+        try
         {
-            T newItem = incoming.IsEmpty ? toAddRange[i] : incoming[i];
-            if (existingIds.Add(newItem.Id))
-                value.Add(newItem);
+            for (int i = 0; i < existingCount; i++)
+                existingIds.Add((existing.IsEmpty ? value[i] : existing[i]).Id);
+
+            for (int i = matched; i < addCount; i++)
+            {
+                T newItem = incoming.IsEmpty ? toAddRange[i] : incoming[i];
+                if (existingIds.Add(newItem.Id))
+                    value.Add(newItem);
+            }
         }
+        finally
+        {
+            ReturnIds(existingIds, slot);
+        }
+    }
+
+    private static void AddShortRange<T>(List<T> destination, ReadOnlySpan<T> incoming) where T : Dtos.IdNamePair.IdNamePair
+    {
+        foreach (T item in incoming)
+        {
+            string id = item.Id;
+            int i = 0;
+            while (i < destination.Count && destination[i].Id != id)
+                i++;
+            if (i == destination.Count)
+                destination.Add(item);
+        }
+    }
+
+    private static int MatchingPrefix<T>(ReadOnlySpan<T> existing, ReadOnlySpan<T> incoming) where T : Dtos.IdNamePair.IdNamePair
+    {
+        int count = 0;
+        while (count < existing.Length && existing[count].Id == incoming[count].Id)
+            count++;
+        return count;
+    }
+
+    // Keep at most one cleared set per size range. A nested or concurrent call owns a separate set.
+    private static readonly HashSet<string>?[] _idSets = new HashSet<string>?[5];
+
+    private static HashSet<string> RentIds(int capacity, out int slot)
+    {
+        slot = capacity switch { <= 32 => 0, <= 128 => 1, <= 512 => 2, <= 2048 => 3, <= 8192 => 4, _ => -1 };
+        if (slot < 0 || Interlocked.Exchange(ref _idSets[slot], null) is not { } ids)
+            return new HashSet<string>(capacity, StringComparer.Ordinal);
+
+        ids.EnsureCapacity(capacity);
+        return ids;
+    }
+
+    private static void ReturnIds(HashSet<string> ids, int slot)
+    {
+        if (slot < 0) return;
+        ids.Clear();
+        Interlocked.CompareExchange(ref _idSets[slot], ids, null);
     }
 }

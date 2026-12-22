@@ -38,4 +38,40 @@ public class ListIdNamePairExtensionTests : UnitTest
         if (items.Count != 33 || items[0].Name != "First" || !ReferenceEquals(items[32], incoming[30]))
             throw new System.InvalidOperationException("Refresh lost first occurrence.");
     }
+
+    [Test]
+    public void Refresh_with_a_short_tail_preserves_first_instances()
+    {
+        var items = new System.Collections.Generic.List<Soenneker.Dtos.IdNamePair.IdNamePair>();
+        for (int i = 0; i < 32; i++)
+            items.Add(new() { Id = i.ToString(), Name = "Original" });
+        var source = new System.Collections.Generic.List<Soenneker.Dtos.IdNamePair.IdNamePair>(items)
+        {
+            new() { Id = "1", Name = "1" }, new() { Id = "new", Name = "new" }, new() { Id = "new", Name = "new" }, new() { Id = "NEW", Name = "NEW" }
+        };
+        items.AddRangeIfNotExists(source);
+        if (items.Count != 34 || !ReferenceEquals(items[32], source[33]) || !ReferenceEquals(items[33], source[35]))
+            throw new System.InvalidOperationException("Incorrect refresh tail.");
+    }
+
+    [Test]
+    public void Failed_range_does_not_leave_ids_in_the_next_call()
+    {
+        var source = new System.Collections.Generic.List<Soenneker.Dtos.IdNamePair.IdNamePair>();
+        for (int i = 0; i < 32; i++)
+            source.Add(new() { Id = i.ToString(), Name = i.ToString() });
+        var items = new System.Collections.Generic.List<Soenneker.Dtos.IdNamePair.IdNamePair>();
+        source[25] = null!;
+        try
+        {
+            items.AddRangeIfNotExists(source);
+            throw new System.InvalidOperationException("Expected invalid element to fail.");
+        }
+        catch (System.NullReferenceException) { }
+
+        source[25] = new() { Id = "25", Name = "25" };
+        items.Clear();
+        items.AddRangeIfNotExists(source);
+        if (items.Count != 32) throw new System.InvalidOperationException("Stale IDs after failure.");
+    }
 }
